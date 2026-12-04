@@ -106,7 +106,7 @@ public final class Home extends Activity implements Shelf.Listener {
     private boolean expanded;
     /** Top Shelf: the focused app's titles above the apps, in Apple TV style. */
     private LinearLayout shelf, shelfStrip;
-    private TextView shelfLabel, spotDesc;
+    private TextView spotDesc;
     private FrameLayout.LayoutParams shelfLp;
     private android.widget.HorizontalScrollView shelfScroll;
     /** Apple TV style: the line of apps in the dock's place; the lines above it slid off. */
@@ -651,14 +651,11 @@ public final class Home extends Activity implements Shelf.Listener {
         shelf.setClipChildren(false);
         shelf.setClipToPadding(false);
         shelf.setVisibility(View.GONE);
-        shelfLabel = Ui.text(this, 15, 0xE6FFFFFF, Ui.MEDIUM);
-        shelfLabel.setPadding(dp(56) + dp(2), 0, 0, dp(4));
-        shelfLabel.setShadowLayer(dp(6), 0, dp(1), 0xB3000000);
-        // The shelf runs from the top of the screen and darkens the wallpaper under it, so its
-        // label and names stay readable on a busy picture; it fades with the shelf.
+        // No heading over the cards, as on Apple TV: a pin carries its own mark. The shelf runs
+        // from the top of the screen and darkens the wallpaper under it, so the focused card's
+        // name stays readable on a busy picture; it fades with the shelf.
         shelf.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[] {0xB3000000, 0x8C000000, 0x59000000, 0x00000000}));
-        shelf.addView(shelfLabel);
         shelfStrip = new LinearLayout(this) {
             /** Down returns to the app, Up goes to the buttons, and the ends hold the focus. */
             @Override
@@ -688,8 +685,7 @@ public final class Home extends Activity implements Shelf.Listener {
         // Room for a focused card's 8% growth and ring: the screen clips the shelf at its own
         // edges, so the cards sit SHELF_PAD in from them.
         shelfStrip.setPadding(dp(56), SHELF_PAD(), dp(56), SHELF_PAD());
-        // Cards are wider than a third of the screen: the row scrolls, and the next card
-        // shows past the right edge as on Apple TV.
+        // Three cards fit across the screen; the row scrolls for the rest, as on Apple TV.
         shelfScroll = new android.widget.HorizontalScrollView(this);
         shelfScroll.setHorizontalScrollBarEnabled(false);
         shelfScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -1350,6 +1346,10 @@ public final class Home extends Activity implements Shelf.Listener {
         return dp(12);
     }
 
+    private int SHELF_GAP() {
+        return dp(20);
+    }
+
     /** Fills the Top Shelf with {@code owner}'s titles, or hides it when the app has none. */
     private void showShelf(Tile owner) {
         if (!tvStyle() || "off".equals(cfg.get(Config.SHELF))) {
@@ -1374,20 +1374,14 @@ public final class Home extends Activity implements Shelf.Listener {
             }).start();
             return;
         }
-        boolean anyWatching = false, anyPinned = false, anyToday = false;
         int[] size = shelfCardSize();
         int w = size[0], h = size[1];
-        android.graphics.drawable.Drawable badge = owner.item.banner != null ? owner.item.banner : owner.item.icon;
         int color = owner.item.backgroundColor != 0 ? owner.item.backgroundColor : 0xFF2A2D35;
         int[] brand = BrandColors.forPackage(owner.item.id);
         if (owner.item.backgroundColor == 0 && brand != null) color = brand[0];
         for (Shelf.Entry e : list) {
             boolean pin = Shelf.pinned(e);
-            if (pin) anyPinned = true;
-            else anyWatching = true;
-            if (pin && e.scheduled()) anyToday = true;
-            ShelfCard card = new ShelfCard(this, e, w, h, badge == null ? null : badge.getConstantState() != null
-                    ? badge.getConstantState().newDrawable().mutate() : badge, color);
+            ShelfCard card = new ShelfCard(this, e, w, h, color);
             card.pinned = pin;
             card.setOnClickListener(v -> openEntry(((ShelfCard) v).entry));
             card.setOnLongClickListener(v -> {
@@ -1413,7 +1407,7 @@ public final class Home extends Activity implements Shelf.Listener {
                 return true;
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h + card.nameH);
-            lp.rightMargin = dp(24);
+            lp.rightMargin = SHELF_GAP();
             shelfStrip.addView(card, lp);
             // Pinning reorders the shelf; stay on the title that was pinned.
             if (e.title.equals(keepTitle)) card.post(card::requestFocus);
@@ -1423,10 +1417,8 @@ public final class Home extends Activity implements Shelf.Listener {
                 if (b != null) ui.post(() -> card.setBitmap(b));
             });
         }
-        // A video set for this hour leads the shelf, and names it.
-        shelfLabel.setText(anyToday ? "Today" : anyWatching ? "Continue Watching" : "Pinned");
         shelfScroll.scrollTo(0, 0);
-        int top = shelfBottom() - (shelfLabel.getLineHeight() + dp(4) + 2 * SHELF_PAD() + h + dp(30));
+        int top = shelfBottom() - (2 * SHELF_PAD() + h + ShelfCard.nameHeight(this));
         if (shelfLp.topMargin != 0 || shelf.getPaddingTop() != top) {
             shelfLp.topMargin = 0;
             shelf.setLayoutParams(shelfLp);
@@ -1517,11 +1509,15 @@ public final class Home extends Activity implements Shelf.Listener {
         return tvRowTop() - dp(30);
     }
 
-    /** Apple TV's Continue Watching cards: about 42% of the width, as tall as the room allows. */
+    /**
+     * Apple TV's Continue Watching cards: three across, with the same margin at both edges
+     * (the strip's padding) and SHELF_GAP between them; smaller if the height is short.
+     */
     private int[] shelfCardSize() {
         int screenW = getResources().getDisplayMetrics().widthPixels;
-        int room = shelfBottom() - dp(52) - shelfLabel.getLineHeight() - dp(4) - 2 * SHELF_PAD() - dp(30);
-        int w = Math.min(Math.round(screenW * 0.42f), Math.max(dp(160), room) * 16 / 9);
+        int room = shelfBottom() - dp(52) - 2 * SHELF_PAD() - ShelfCard.nameHeight(this);
+        int three = (screenW - 2 * dp(56) - 2 * SHELF_GAP()) / 3;
+        int w = Math.min(three, Math.max(dp(160), room) * 16 / 9);
         return new int[] {w, w * 9 / 16};
     }
 
