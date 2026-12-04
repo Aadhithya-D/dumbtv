@@ -75,6 +75,17 @@ final class Aurora extends Drawable {
                     new float[] {0f, 0.38f, 0.82f, 1f}, Shader.TileMode.CLAMP));
         }
         canvas.drawRect(b, vignette);
+        // A soft pool of the app's colour behind the dock: the glass has something to bend.
+        int c = colors[1];
+        float cx = b.left + 0.5f * w, cy = b.top + 0.84f * h, rx = 0.56f * w, ry = 0.13f * h;
+        paint.setShader(new RadialGradient(cx, cy, rx,
+                new int[] {Color.argb(70, Color.red(c), Color.green(c), Color.blue(c)),
+                        Color.argb(26, Color.red(c), Color.green(c), Color.blue(c)), c & 0x00FFFFFF},
+                new float[] {0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        canvas.save();
+        canvas.scale(1f, ry / rx, cx, cy);
+        canvas.drawCircle(cx, cy, rx, paint);
+        canvas.restore();
     }
 
     @Override

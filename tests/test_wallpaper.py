@@ -96,6 +96,16 @@ class WallpaperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"rm -f {MEDIA}/wallpapers/*", commands)
 
+    def test_frosted_goes_to_its_own_folder_and_turns_softening_on(self):
+        result, commands, files, conf, _ = self.run_script("--frosted", "--replace")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(files, ["beach.jpg", "home.conf", "night-city.png"])
+        self.assertEqual(conf, ["background=image", "wallblur=frosted"])
+        self.assertIn(f"mkdir -p {MEDIA}/wallpapers/frosted", commands)
+        # Only the frosted set is cleared; the sharp wallpapers stay.
+        self.assertIn(f"rm -f {MEDIA}/wallpapers/frosted/*", commands)
+        self.assertNotIn(f"rm -f {MEDIA}/wallpapers/*", commands)
+
     def test_shuffle_puts_a_number_in_front(self):
         result, _, files, _, _ = self.run_script("--shuffle")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

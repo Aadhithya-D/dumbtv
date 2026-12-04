@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -95,6 +96,8 @@ public final class Home extends Activity implements Shelf.Listener {
     private View shade;
     private View tint;
     private final Runnable wallRotate = this::rotateWallpaperTick;
+    /** Aurora's colour settles over a few frames; the glass is rebuilt once, after it does. */
+    private final Runnable glassLater = this::refreshLiquidGlass;
     /** Spotlight: the focused app's colour as a glow in the top right, fading to near black. */
     private GradientDrawable glow;
     private LinearLayout spot;
@@ -941,6 +944,11 @@ public final class Home extends Activity implements Shelf.Listener {
         apps.grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (wallBitmap != null && (l != ol || t != ot || r != or || b != ob)) refreshLiquidGlass();
         });
+        // The glass is drawn for the capsule's size: one chip fewer, and it is drawn again.
+        capsule.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            boolean glass = wallBitmap != null || "aurora".equals(backgroundMode);
+            if (glass && (r - l != or - ol || b - t != ob - ot)) refreshLiquidGlass();
+        });
         allApps = new Row(Catalog.ALL_APPS, getString(R.string.row_all_apps), column);
         allApps.setVisible(false);
         inputs = new Row(Catalog.INPUTS, getString(R.string.row_inputs), column);
@@ -1034,6 +1042,12 @@ public final class Home extends Activity implements Shelf.Listener {
         return v;
     }
 
+    /** Whether the background is a picture from the wallpapers folder. */
+    private boolean usesPicture() {
+        String b = cfg.get(Config.BACKGROUND);
+        return "image".equals(b) || "adaptive-tint".equals(b);
+    }
+
     private boolean iconChips() {
         String v = cfg.get("chips", "");
         return v.isEmpty() ? tvStyle() : "icons".equals(v);
@@ -1086,7 +1100,9 @@ public final class Home extends Activity implements Shelf.Listener {
             c.setCompoundDrawablesRelative(icons ? Ui.chipIcon(getDrawable(art[0]), getDrawable(art[1]),
                     accent, dp(20)) : null, null, null, null);
             chipLook(c, c.isFocused());
-            c.setVisibility(locked() ? View.GONE : View.VISIBLE);
+            // Next wallpaper does nothing without a picture behind the page (Aurora, a colour).
+            boolean idle = c == wallChip && !usesPicture();
+            c.setVisibility(locked() || idle ? View.GONE : View.VISIBLE);
         }
         // Apple TV style keeps the top left clear; Classic shows the clock and date there.
         line.setVisibility(tv ? View.GONE : View.VISIBLE);
@@ -1623,7 +1639,11 @@ public final class Home extends Activity implements Shelf.Listener {
     private void setAdaptiveColor(int color) {
         displayedColor = color;
         if ("adaptive-tint".equals(backgroundMode)) tint.setBackgroundColor(color);
-        else if ("aurora".equals(backgroundMode)) aurora.setColor(color);
+        else if ("aurora".equals(backgroundMode)) {
+            aurora.setColor(color);
+            ui.removeCallbacks(glassLater);
+            ui.postDelayed(glassLater, 280);
+        }
         else if ("spotlight".equals(backgroundMode)) {
             glow.setColors(new int[] {shade(color, 0.55f), shade(color, 0.2f), SPOT_BASE});
         } else root.setBackgroundColor(color);
@@ -1764,6 +1784,7 @@ public final class Home extends Activity implements Shelf.Listener {
 
     private void background() {
         String mode = cfg.get(Config.BACKGROUND);
+        boolean wasAurora = "aurora".equals(backgroundMode);
         boolean spotMode = "spotlight".equals(mode);
         // The big name sits above a single row of apps; a grid or All apps would run into it.
         boolean tv = tvStyle();
@@ -1825,6 +1846,8 @@ public final class Home extends Activity implements Shelf.Listener {
             tint.setBackgroundColor(Color.TRANSPARENT);
             root.setBackgroundColor(cfg.background());
         }
+        // The glass over Aurora samples Aurora itself; leaving it, the glass goes back to plain.
+        if (wasAurora != "aurora".equals(backgroundMode)) refreshLiquidGlass();
         int dim = Integer.parseInt(cfg.get(Config.DIM));
         if (file == null) {
             shade.setBackgroundColor(Color.TRANSPARENT);
@@ -1838,7 +1861,8 @@ public final class Home extends Activity implements Shelf.Listener {
                             Color.argb(mid, 7, 10, 18), Color.argb(bot, 7, 10, 18)});
             shade.setBackground(scrim);
         }
-        String key = file == null ? null : file.getPath() + ":" + file.lastModified();
+        String blur = cfg.get(Config.BLUR);
+        String key = file == null ? null : file.getPath() + ":" + file.lastModified() + ":" + blur;
         if (key == null ? wallKey == null : key.equals(wallKey)) return;
         wallKey = key;
         if (file == null) {
@@ -1849,8 +1873,10 @@ public final class Home extends Activity implements Shelf.Listener {
             return;
         }
         io.execute(() -> {
-            Bitmap b = decode(file, getResources().getDisplayMetrics().widthPixels,
+            Bitmap raw = decode(file, getResources().getDisplayMetrics().widthPixels,
                     getResources().getDisplayMetrics().heightPixels);
+            Bitmap b = raw == null || "off".equals(blur) ? raw
+                    : LiquidGlass.soften(raw, "frosted".equals(blur) ? 28 : 6);
             ui.post(() -> {
                 if (!key.equals(wallKey) || b == null) return;
                 wallBitmap = b;
@@ -1871,7 +1897,9 @@ public final class Home extends Activity implements Shelf.Listener {
     /** Rebuilds the real optical Liquid Glass bitmaps for the dock and top-right capsule. */
     private void refreshLiquidGlass() {
         final int gen = ++glassGeneration;
-        if (wallBitmap == null || wallBitmap.isRecycled()) {
+        Bitmap glassSource = wallBitmap != null && !wallBitmap.isRecycled() ? wallBitmap
+                : "aurora".equals(backgroundMode) ? auroraBitmap() : null;
+        if (glassSource == null) {
             if (apps != null) apps.grid.setGlassBitmap(null);
             if (capsule != null && iconChips()) {
                 capsule.setBackground(Ui.liquidGlass(0x36FFFFFF, 0x16FFFFFF, 0x50FFFFFF, dp(1), dp(999)));
@@ -1879,8 +1907,8 @@ public final class Home extends Activity implements Shelf.Listener {
             return;
         }
         root.post(() -> {
-            if (gen != glassGeneration || wallBitmap == null || wallBitmap.isRecycled()) return;
-            final Bitmap src = wallBitmap;
+            if (gen != glassGeneration || glassSource.isRecycled()) return;
+            final Bitmap src = glassSource;
             final int sw = getResources().getDisplayMetrics().widthPixels;
             final int sh = getResources().getDisplayMetrics().heightPixels;
             final Rect dockRect = apps != null ? apps.grid.trayScreenRect() : null;
@@ -1906,6 +1934,19 @@ public final class Home extends Activity implements Shelf.Listener {
                 });
             });
         });
+    }
+
+    /** Aurora drawn small, for the glass to sample as it would a photo. */
+    private Bitmap auroraBitmap() {
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        if (aurora.getBounds().isEmpty()) aurora.setBounds(0, 0, sw, sh);
+        Bitmap b = Bitmap.createBitmap(Math.max(1, sw / 4), Math.max(1, sh / 4), Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        c.scale(b.getWidth() / (float) aurora.getBounds().width(), b.getHeight() / (float) aurora.getBounds().height());
+        c.translate(-aurora.getBounds().left, -aurora.getBounds().top);
+        aurora.draw(c);
+        return b;
     }
 
     private void scheduleWallRotate() {

@@ -181,6 +181,7 @@ public final class Options extends Activity {
                 }));
         wall.entries.add(choice(Config.ROTATE, needsImage));
         wall.entries.add(choice(Config.DIM, needsImage));
+        wall.entries.add(choice(Config.BLUR, needsImage));
         Section colour = section(look, R.string.opt_sec_colour);
         colour.entries.add(choice(Config.ACCENT, null));
         colour.entries.add(choice(Config.TILE_STYLE, null));

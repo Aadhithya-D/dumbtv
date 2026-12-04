@@ -116,6 +116,10 @@ final class Config {
             new String[] {"0", "20", "40", "60", "80"},
             new String[] {"0%", "20%", "40%", "60%", "80%"});
 
+    static final Choice BLUR = new Choice("wallblur", "Image softening", "off",
+            new String[] {"off", "soft", "frosted"},
+            new String[] {"Sharp", "Soft", "Frosted"});
+
     static final Choice ROTATE = new Choice("rotate", "Wallpaper rotation", "off",
             new String[] {"off", "visit", "15s", "30s", "1m", "5m", "15m", "hourly", "daily", "daytime"},
             new String[] {"Off", "Every return home", "Every 15 seconds", "Every 30 seconds", "Every minute", "Every 5 minutes", "Every 15 minutes", "Every hour", "Every day", "By time of day"});
@@ -136,10 +140,12 @@ final class Config {
     /** The banner of hand-picked titles from {@link Library}; hidden anyway while it has none. */
     static final Choice LIBRARY = new Choice("library", "Library banner", "on",
             new String[] {"on", "off"}, new String[] {"Shown", "Hidden"});
-    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, STYLE, COLUMNS, PEEK, SHELF, POSITION, ORDER, ALL_APPS, LABELS, CLOCK, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK, TILE_STYLE, CHIPS, LIBRARY};
+    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, STYLE, COLUMNS, PEEK, SHELF, POSITION, ORDER, ALL_APPS, LABELS, CLOCK, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, BLUR, ROTATE, LOCK, TILE_STYLE, CHIPS, LIBRARY};
 
     /** Folder of wallpapers, next to home.conf, that Background › Image file rotates through. */
     static final String WALLPAPERS = "wallpapers";
+    /** Inside {@link #WALLPAPERS}: the pictures that still look good blurred. */
+    static final String FROSTED = "frosted";
     /** Folder and list of {@link Library}, next to home.conf like the wallpapers. */
     static final String LIBRARY_DIR = "library", LIBRARY_FILE = "library.conf";
     private static final String OFFSET = "wallpaper.offset";
@@ -427,10 +433,23 @@ final class Config {
         return tagged ? fit : null;
     }
 
+    /**
+     * The pictures Background › Image file moves through. With Image softening on, the ones in
+     * wallpapers/frosted when it has any: a blur suits big soft areas of colour (night skies,
+     * auroras) and turns detailed ones (cities, forests) to mud, so that set is chosen apart.
+     */
     List<File> wallpapers() {
+        if (!"off".equals(get(BLUR))) {
+            List<File> soft = pictures(WALLPAPERS + "/" + FROSTED);
+            if (!soft.isEmpty()) return soft;
+        }
+        return pictures(WALLPAPERS);
+    }
+
+    private List<File> pictures(String folder) {
         List<File> out = new ArrayList<>();
-        addPictures(new File(dir, WALLPAPERS), out);
-        if (shared != null) addPictures(new File(shared, WALLPAPERS), out);
+        addPictures(new File(dir, folder), out);
+        if (shared != null) addPictures(new File(shared, folder), out);
         Collections.sort(out, new Comparator<File>() {
             @Override
             public int compare(File a, File b) {

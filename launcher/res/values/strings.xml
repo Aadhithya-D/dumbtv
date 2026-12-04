@@ -199,6 +199,7 @@
     <string name="desc_labels">When an app\'s name shows under its tile.</string>
     <string name="desc_background">Your wallpapers rotate through the photos in the wallpapers folder. Adaptive and Aurora follow the colour of the focused app.</string>
     <string name="desc_rotate">How often the home screen moves to the next photo.</string>
+    <string name="desc_wallblur">Blurs the photo so it stays calm behind the shelf, while the glass dock still catches its colours.</string>
     <string name="desc_dim">Darkens the photo so tiles and text stay readable.</string>
     <string name="desc_accent">The focus ring and highlights across the home screen.</string>
     <string name="desc_tile_style">Afterglow puts the app\'s icon in the corner over a soft wash of its colour.</string>

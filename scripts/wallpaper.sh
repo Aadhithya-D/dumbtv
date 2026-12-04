@@ -10,13 +10,16 @@
 #   --crop center|top|bottom|left|right        which part of an image to keep (default center)
 #   --shuffle                                  random names, so the rotation is a random order
 #   --replace                                  remove the wallpapers already on the TV first
+#   --frosted                                  for Image softening: a set of its own, shown
+#                                              only blurred (night skies and auroras blur
+#                                              well; cities and forests turn to mud)
 #   --dry-run  -y
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 PKG=tv.dumbtv.home
 DIR=/sdcard/Android/media/$PKG
-ROTATE="" DIM="" CROP=center SHUFFLE=0 REPLACE=0
+ROTATE="" DIM="" CROP=center SHUFFLE=0 REPLACE=0 FROSTED=0
 args=() images=()
 # A flag that takes a value must get one: "--dim" at the end, or "--dim --shuffle", is an error.
 value() { [[ $# -ge 2 && -n $2 && $2 != -* ]] || die "$1 needs a value"; }
@@ -27,6 +30,7 @@ while [[ $# -gt 0 ]]; do
     --crop) value "$@"; CROP=$2; shift ;;
     --shuffle) SHUFFLE=1 ;;
     --replace) REPLACE=1 ;;
+    --frosted) FROSTED=1 ;;
     --dry-run|-y|--yes) args+=("$1") ;;
     -*) die "unknown flag: $1" ;;
     *) images+=("$1") ;;
@@ -51,6 +55,11 @@ for f in "${images[@]}"; do
   esac
 done
 
+# The launcher rotates through wallpapers/frosted, when it has pictures, while Image softening
+# is on, and through wallpapers itself otherwise.
+SUB=wallpapers
+[[ $FROSTED == 1 ]] && SUB=wallpapers/frosted
+
 need_device
 present $PKG || die "dumbtv home is not installed: ./scripts/launcher.sh first"
 
@@ -61,7 +70,7 @@ MAGICK=""
 if command -v magick >/dev/null 2>&1; then MAGICK=magick; fi
 
 step "plan"
-note "images     ${#images[@]}, into $DIR/wallpapers"
+note "images     ${#images[@]}, into $DIR/$SUB"
 if [[ -n $MAGICK ]]; then
   note "fit        cropped ($CROP) and scaled to the screen, $size"
 else
@@ -70,7 +79,9 @@ else
 fi
 [[ $SHUFFLE == 1 ]] && note "order      shuffled"
 [[ $REPLACE == 1 ]] && note "replace    the wallpapers already on the TV are removed first"
-note "settings   background=image${ROTATE:+, rotate=$ROTATE}${DIM:+, dim=$DIM}"
+frost_note=""
+[[ $FROSTED == 1 ]] && frost_note=", wallblur=frosted"
+note "settings   background=image${ROTATE:+, rotate=$ROTATE}${DIM:+, dim=$DIM}$frost_note"
 if [[ $DRY_RUN == 0 ]]; then confirm "Put these wallpapers on $SERIAL?" || die "cancelled"; fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/dumbtv-wall.XXXXXX") || die "could not create a temp dir"
@@ -106,18 +117,19 @@ $key
     out=$WORK/$name.$ext
     [[ $DRY_RUN == 1 ]] || cp "$f" "$out"
   fi
-  printf '  %-40s -> wallpapers/%s\n' "$base" "$(basename "$out")"
+  printf '  %-40s -> %s/%s\n' "$base" "$SUB" "$(basename "$out")"
 done
 
 step "push"
-acmd "mkdir -p $DIR/wallpapers" >/dev/null
-[[ $REPLACE == 1 ]] && acmd "rm -f $DIR/wallpapers/*" >/dev/null
+acmd "mkdir -p $DIR/$SUB" >/dev/null
+# Files only: rm without -r leaves the frosted folder inside wallpapers alone.
+[[ $REPLACE == 1 ]] && acmd "rm -f $DIR/$SUB/*" >/dev/null
 if [[ $DRY_RUN == 1 ]]; then
   note "[dry-run] push the images and $DIR/home.conf"
   exit 0
 fi
 for out in "$WORK"/*; do
-  "$ADB" -s "$SERIAL" push "$out" "$DIR/wallpapers/$(basename "$out")" >/dev/null ||
+  "$ADB" -s "$SERIAL" push "$out" "$DIR/$SUB/$(basename "$out")" >/dev/null ||
     die "push of $(basename "$out") failed"
 done
 note "$n pushed"
@@ -130,6 +142,7 @@ note "$n pushed"
   echo "wallpaper.pushed=$(date +%s)"
   [[ -n $ROTATE ]] && echo "rotate=$ROTATE"
   [[ -n $DIM ]] && echo "dim=$DIM"
+  [[ $FROSTED == 1 ]] && echo "wallblur=frosted"
 } > "$WORK/home.conf"
 "$ADB" -s "$SERIAL" push "$WORK/home.conf" "$DIR/home.conf" >/dev/null || die "push of home.conf failed"
 dev "am start -n $PKG/.Home" >/dev/null 2>&1

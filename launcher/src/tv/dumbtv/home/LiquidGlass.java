@@ -198,7 +198,7 @@ final class LiquidGlass {
     }
 
     /** Separable O(W*H) sliding-window box blur. */
-    private static int[] blur(int[] src, int w, int h, int radius) {
+    static int[] blur(int[] src, int w, int h, int radius) {
         int[] tmp = new int[w * h];
         int[] dst = new int[w * h];
         int div = radius * 2 + 1;
@@ -252,5 +252,22 @@ final class LiquidGlass {
 
     private static float clamp255(float v) {
         return v < 0f ? 0f : Math.min(v, 255f);
+    }
+
+    /**
+     * The picture blurred out of focus: shrunk to 1/{@code factor}, box-blurred twice, then
+     * scaled back up with filtering, which smooths what the shrink left blocky.
+     */
+    static Bitmap soften(Bitmap src, int factor) {
+        if (src == null || factor <= 1) return src;
+        int w = Math.max(8, src.getWidth() / factor), h = Math.max(8, src.getHeight() / factor);
+        Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
+        int[] px = new int[w * h];
+        small.getPixels(px, 0, w, 0, 0, w, h);
+        px = blur(blur(px, w, h, 2), w, h, 2);
+        small.setPixels(px, 0, w, 0, 0, w, h);
+        Bitmap out = Bitmap.createScaledBitmap(small, src.getWidth(), src.getHeight(), true);
+        small.recycle();
+        return out;
     }
 }
