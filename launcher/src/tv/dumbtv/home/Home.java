@@ -685,7 +685,8 @@ public final class Home extends Activity implements Shelf.Listener {
         // Room for a focused card's 8% growth and ring: the screen clips the shelf at its own
         // edges, so the cards sit SHELF_PAD in from them.
         shelfStrip.setPadding(dp(56), SHELF_PAD(), dp(56), SHELF_PAD());
-        // Three cards fit across the screen; the row scrolls for the rest, as on Apple TV.
+        // Two cards fit across the screen and the next one's edge shows; the row scrolls for
+        // the rest, as on Apple TV.
         shelfScroll = new android.widget.HorizontalScrollView(this);
         shelfScroll.setHorizontalScrollBarEnabled(false);
         shelfScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -1094,7 +1095,7 @@ public final class Home extends Activity implements Shelf.Listener {
         apps.grid.fixedColumns = tv ? Integer.parseInt(cfg.get(Config.COLUMNS)) : 0;
         // Apple TV style moves each line of apps up into the dock's place: the last line needs a
         // screen of room under it to get there.
-        column.setPadding(column.getPaddingLeft(), column.getPaddingTop(), column.getPaddingRight(),
+        column.setPadding(column.getPaddingLeft(), columnTop(), column.getPaddingRight(),
                 tv ? getResources().getDisplayMetrics().heightPixels : dp(32));
         if (!tv) setDockLine(0);
         apps.grid.tray = tv;
@@ -1161,7 +1162,7 @@ public final class Home extends Activity implements Shelf.Listener {
                 hero.setEntries(list);
                 if (was && !heroShown()) focusFirst();
                 // A shorter top keeps the clock, banner and apps row on one screen.
-                column.setPadding(0, heroShown() ? dp(26) : dp(40), 0, column.getPaddingBottom());
+                column.setPadding(0, columnTop(), 0, column.getPaddingBottom());
                 adjustAppRowPosition();
             });
         });
@@ -1297,6 +1298,16 @@ public final class Home extends Activity implements Shelf.Listener {
         return "tv".equals(cfg.get(Config.STYLE));
     }
 
+    /**
+     * Space above the page. A shorter top keeps the clock, banner and apps row on one screen
+     * with the library banner; Apple TV style puts its buttons higher, leaving the Top Shelf
+     * the height for two large cards.
+     */
+    private int columnTop() {
+        if (heroShown()) return dp(26);
+        return tvStyle() ? dp(20) : dp(40);
+    }
+
     /** Where Apple TV style's first line of apps sits on the home screen, as a share of its height. */
     private static final float TV_ROW = 0.62f;
 
@@ -1346,9 +1357,16 @@ public final class Home extends Activity implements Shelf.Listener {
         return dp(12);
     }
 
+    /** Wide enough that a focused card's 5% growth still leaves clear space beside it. */
     private int SHELF_GAP() {
-        return dp(20);
+        return dp(36);
     }
+
+    /** Room between app tiles in Apple TV style, for the same reason. */
+    private int TV_TILE_GAP() {
+        return dp(30);
+    }
+
 
     /** Fills the Top Shelf with {@code owner}'s titles, or hides it when the app has none. */
     private void showShelf(Tile owner) {
@@ -1506,18 +1524,31 @@ public final class Home extends Activity implements Shelf.Listener {
 
     /** The shelf's lowest point: just above the dock's tray. */
     private int shelfBottom() {
-        return tvRowTop() - dp(30);
+        return tvRowTop() - dp(20);
+    }
+
+    /** Where the buttons at the top end: the shelf's cards stay below them. */
+    private int headBottom() {
+        int headH = head.getHeight();
+        if (headH <= 0) {
+            head.measure(View.MeasureSpec.makeMeasureSpec(
+                    getResources().getDisplayMetrics().widthPixels, View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            headH = head.getMeasuredHeight();
+        }
+        return columnTop() + headH;
     }
 
     /**
-     * Apple TV's Continue Watching cards: three across, with the same margin at both edges
-     * (the strip's padding) and SHELF_GAP between them; smaller if the height is short.
+     * Apple TV's Continue Watching cards: two across, the third showing only its edge so the
+     * row reads as one that scrolls. As tall as fits between the buttons at the top and the
+     * dock; narrower if that is short.
      */
     private int[] shelfCardSize() {
         int screenW = getResources().getDisplayMetrics().widthPixels;
-        int room = shelfBottom() - dp(52) - 2 * SHELF_PAD() - ShelfCard.nameHeight(this);
-        int three = (screenW - 2 * dp(56) - 2 * SHELF_GAP()) / 3;
-        int w = Math.min(three, Math.max(dp(160), room) * 16 / 9);
+        int room = shelfBottom() - headBottom() - 2 * SHELF_PAD() - ShelfCard.nameHeight(this);
+        int two = (screenW - dp(56) - 2 * SHELF_GAP() - dp(20)) / 2;
+        int w = Math.min(two, Math.max(dp(160), room) * 16 / 9);
         return new int[] {w, w * 9 / 16};
     }
 
@@ -1625,7 +1656,7 @@ public final class Home extends Activity implements Shelf.Listener {
     private int[] cardSize() {
         if (tvStyle()) {
             int cols = Integer.parseInt(cfg.get(Config.COLUMNS));
-            int w = (getResources().getDisplayMetrics().widthPixels - 2 * dp(56) - (cols - 1) * dp(18)) / cols;
+            int w = (getResources().getDisplayMetrics().widthPixels - 2 * dp(56) - (cols - 1) * TV_TILE_GAP()) / cols;
             return new int[] {w, w * 9 / 16};
         }
         switch (cfg.get(Config.TILES)) {
@@ -1746,7 +1777,11 @@ public final class Home extends Activity implements Shelf.Listener {
             spotLp.topMargin = spotTop;
             spot.setLayoutParams(spotLp);
         }
-        Tile.focusScale = tv ? 1.05f : (spotMode ? 1.12f : 1.08f);
+        Tile.focusScale = tv ? 1.1f : (spotMode ? 1.12f : 1.08f);
+        Tile.focusRing = !tv;
+        for (Row r : new Row[] {apps, allApps, inputs}) {
+            if (r != null) r.grid.setHGap(tv ? TV_TILE_GAP() : dp(18));
+        }
         boolean image = "image".equals(mode) || "adaptive-tint".equals(mode);
         File file = image ? cfg.wallpaper() : null;
         tintWallpaper = "adaptive-tint".equals(mode) && file != null;

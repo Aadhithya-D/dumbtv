@@ -3,6 +3,7 @@ package tv.dumbtv.home;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -12,11 +13,14 @@ import android.media.tv.TvInputManager;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 
 /** A card drawn in one pass: banner, or icon plus name, or an input name; focus ring on top. */
 final class Tile extends View {
     /** How much a focused tile grows; Spotlight raises it. UI thread. */
     static float focusScale = 1.08f;
+    /** Off in Apple TV style: the focused tile only grows and lifts, as on Apple TV. UI thread. */
+    static boolean focusRing = true;
 
     final Item item;
     final String kind;
@@ -77,6 +81,13 @@ final class Tile extends View {
         setClickable(true);
         setLongClickable(true);
         setContentDescription(title);
+        // The lifted tile's shadow follows the card's rounded corners, not the name under it.
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, Tile.this.cardW, Tile.this.cardH, radius);
+            }
+        });
     }
 
     void setMoving(boolean on) {
@@ -104,10 +115,12 @@ final class Tile extends View {
         super.onFocusChanged(focused, direction, previous);
         animate().cancel();
         if (focused) {
-            animate().scaleX(focusScale).scaleY(focusScale).setDuration(110).start();
+            float z = focusRing ? 0 : Ui.dp(getContext(), 14);
+            animate().scaleX(focusScale).scaleY(focusScale).translationZ(z).setDuration(130).start();
         } else {
             setScaleX(1f);
             setScaleY(1f);
+            setTranslationZ(0);
         }
         invalidate();
     }
@@ -141,7 +154,7 @@ final class Tile extends View {
             float r = Ui.dp(getContext(), 3.5f);
             canvas.drawCircle(cardW - r * 3, r * 3, r, dot);
         }
-        if (isFocused() || moving) {
+        if (isFocused() && focusRing || moving) {
             float gap = Ui.dp(getContext(), 2.2f);
             float out = gap + stroke / 2f;
             int glowColor = item.backgroundColor != 0 ? item.backgroundColor : ring.getColor();

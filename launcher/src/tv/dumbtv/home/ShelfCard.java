@@ -34,7 +34,6 @@ final class ShelfCard extends View {
     private final Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint chip = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pin = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final TextPaint detail = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint big = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint name = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF box = new RectF();
@@ -42,9 +41,9 @@ final class ShelfCard extends View {
     private Bitmap bitmap;
     boolean pinned;
 
-    /** Room under a card for the focused card's two lines. */
+    /** Room under a card for its title, and for the focused card's growth. */
     static int nameHeight(Context c) {
-        return Ui.dp(c, 44);
+        return Ui.dp(c, 36);
     }
 
     /** @param color the app's colour for a card without a picture */
@@ -60,11 +59,6 @@ final class ShelfCard extends View {
         setClickable(true);
         chip.setColor(0x99000000);
         pin.setColor(0xFFFFFFFF);
-        detail.setColor(0xB3FFFFFF);
-        detail.setTextSize(Ui.dp(c, 11));
-        detail.setTypeface(Ui.MEDIUM);
-        detail.setTextAlign(Paint.Align.CENTER);
-        detail.setShadowLayer(Ui.dp(c, 5), 0, Ui.dp(c, 1), 0xB3000000);
         big.setColor(0xFFFFFFFF);
         big.setTextSize(Ui.dp(c, 22));
         big.setTypeface(Ui.SEMIBOLD);
@@ -108,26 +102,10 @@ final class ShelfCard extends View {
         super.onFocusChanged(focused, direction, previous);
         setPivotX(w / 2f);
         setPivotY(h / 2f);
-        float s = focused ? 1.06f : 1f;
-        animate().scaleX(s).scaleY(s).translationZ(focused ? Ui.dp(getContext(), 18) : 0)
+        float s = focused ? 1.05f : 1f;
+        animate().scaleX(s).scaleY(s).translationZ(focused ? Ui.dp(getContext(), 20) : 0)
                 .setDuration(150).start();
         invalidate();
-    }
-
-    /**
-     * The line under the focused card's name: "Today" or "Pinned" for a pin, else the episode
-     * or channel and the time left ("S2 E4  ·  38 min left"), else the app's own status.
-     */
-    private String detailLine() {
-        if (pinned) return entry.scheduled() ? "Today" : "Pinned";
-        String sub = entry.subtitle == null ? "" : entry.subtitle;
-        if (entry.duration > 0 && entry.progress > 0 && entry.progress < entry.duration) {
-            long min = Math.max(1, (entry.duration - entry.progress + 30_000) / 60_000);
-            String left = min >= 60 ? (min / 60) + " h " + (min % 60) + " min left" : min + " min left";
-            return sub.isEmpty() ? left : sub + "  ·  " + left;
-        }
-        if (!sub.isEmpty()) return sub;
-        return entry.status == null ? "" : entry.status;
     }
 
     @Override
@@ -171,16 +149,9 @@ final class ShelfCard extends View {
             canvas.drawRoundRect(pad, barY, pad + done, barY + bh, bh, bh, bar);
         }
 
-        // The name and what is left go under the focused card only, as on Apple TV.
-        if (!isFocused()) return;
-        name.setColor(0xFFFFFFFF);
+        // Every card's title sits under it, grey; the focused one's turns white.
+        name.setColor(isFocused() ? 0xFFFFFFFF : 0xA6FFFFFF);
         CharSequence n = TextUtils.ellipsize(entry.title, name, w - 8 * d, TextUtils.TruncateAt.END);
-        float nameY = h + 22 * d;
-        canvas.drawText(n, 0, n.length(), w / 2f, nameY, name);
-        String det = detailLine();
-        if (!det.isEmpty()) {
-            CharSequence dl = TextUtils.ellipsize(det, detail, w - 8 * d, TextUtils.TruncateAt.END);
-            canvas.drawText(dl, 0, dl.length(), w / 2f, nameY + 17 * d, detail);
-        }
+        canvas.drawText(n, 0, n.length(), w / 2f, h + 24 * d, name);
     }
 }

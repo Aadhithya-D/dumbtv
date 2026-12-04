@@ -14,7 +14,8 @@ import android.view.ViewGroup;
  * its rows need.
  */
 final class Grid extends ViewGroup {
-    private final int hGap, vGap;
+    private int hGap;
+    private final int vGap;
     /** Apple TV style: a fixed column count, and a tray drawn behind the first line. 0 = fit. */
     int fixedColumns;
     boolean tray;
@@ -63,6 +64,13 @@ final class Grid extends ViewGroup {
         trayEdge.setColor(0x44FFFFFF);
         traySheen.setStyle(android.graphics.Paint.Style.STROKE);
         traySheen.setStrokeWidth(Ui.dp(c, 1));
+    }
+
+    /** Room between tiles side by side: Apple TV style leaves more, so a grown tile keeps clear of its neighbours. */
+    void setHGap(int gap) {
+        if (gap == hGap) return;
+        hGap = gap;
+        requestLayout();
     }
 
     @Override
