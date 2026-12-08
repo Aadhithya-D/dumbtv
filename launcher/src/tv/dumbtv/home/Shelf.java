@@ -437,9 +437,18 @@ final class Shelf {
             Entry p = pins.get(i);
             if (samePin(p, e)) pins.remove(i);
         }
-        if (on) pins.add(e);
-        save();
+        // Its own copy: a card on Recently watched changes later (its picture, its name).
+        if (on) pins.add(Entry.from(entryJson(e)));
+        savePins();
         changed(e.pkg);
+    }
+
+    private static JSONObject entryJson(Entry e) {
+        try {
+            return e.json();
+        } catch (org.json.JSONException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     /** Whether {@code e}'s picture is already saved on the TV; never downloads. */
@@ -629,34 +638,32 @@ final class Shelf {
     // ---- shelf.json ----
 
     /**
-     * shelf.json, or the copy saved before it ({@code shelf.json.bak}) when it is missing, empty
-     * or unreadable. The TV's USB power is cut with the TV, and a file saved just before can come
-     * back empty: the copy before it keeps the pins.
+     * shelf.json (what apps say you watch, rewritten all the time) and pins.json (your pins,
+     * written only when you pin or unpin), each falling back to the copy saved before it
+     * ({@code .bak}) when it is missing, empty or unreadable. The TV's USB power is cut with the
+     * TV, and a file saved just before can come back empty.
      */
     private static void load() {
-        File f = new File(dir, "shelf.json");
-        JSONObject root = read(f);
-        if (root == null && f.length() > 0) {
-            // Unreadable but not empty: keep it aside, it may hold pins the copy lacks.
-            f.renameTo(new File(dir, "shelf.json.broken"));
-        }
-        if (root == null) root = read(new File(dir, "shelf.json.bak"));
-        if (root == null) return;
-        // Each part on its own, and each title on its own: one bad entry costs only itself,
-        // never the pins after it.
-        lists(root.optJSONObject("watching"), watching);
-        lists(root.optJSONObject("played"), played);
-        for (List<Entry> list : played.values()) {
-            list.sort((x, y) -> Long.compare(y.watched, x.watched));
-            dedupePlayed(list);
-            // Zee5 cards saved before episodes opened their show's page (or with no link at all).
-            for (Entry e : list) {
-                if (!Zee5.PKG.equals(e.pkg)) continue;
-                String link = Zee5.link(e.id, e.image);
-                if (link != null) e.link = link;
+        JSONObject root = readKept("shelf.json");
+        JSONObject saved = readKept(PINS);
+        if (root != null) {
+            // Each part on its own, and each title on its own: one bad entry costs only itself.
+            lists(root.optJSONObject("watching"), watching);
+            lists(root.optJSONObject("played"), played);
+            for (List<Entry> list : played.values()) {
+                list.sort((x, y) -> Long.compare(y.watched, x.watched));
+                dedupePlayed(list);
+                // Zee5 cards saved before episodes opened their show's page (or with no link at all).
+                for (Entry e : list) {
+                    if (!Zee5.PKG.equals(e.pkg)) continue;
+                    String link = Zee5.link(e.id, e.image);
+                    if (link != null) e.link = link;
+                }
             }
         }
-        JSONArray p = root.optJSONArray("pins");
+        // Pins saved in shelf.json before they had their own file move to pins.json once.
+        boolean moved = saved == null && root != null && root.optJSONArray("pins") != null;
+        JSONArray p = saved != null ? saved.optJSONArray("pins") : root != null ? root.optJSONArray("pins") : null;
         for (int i = 0; p != null && i < p.length(); i++) {
             try {
                 pins.add(Entry.from(p.getJSONObject(i)));
@@ -664,9 +671,25 @@ final class Shelf {
                 // skip this one pin
             }
         }
+        // Twice, so pins.json has its .bak from the start; then shelf.json without them.
+        if (moved && savePins() && savePins()) save();
     }
 
-    /** A saved shelf, or null when the file is missing, empty or not JSON. */
+    /** Your pins, apart from the shelf apps keep rewriting, so those writes never put them at risk. */
+    private static final String PINS = "pins.json";
+
+    /**
+     * {@code name} in the shelf folder, or its {@code .bak}. A file that is unreadable but not
+     * empty is kept aside as {@code .broken} first, in case it holds what the copy lacks.
+     */
+    private static JSONObject readKept(String name) {
+        File f = new File(dir, name);
+        JSONObject root = read(f);
+        if (root == null && f.length() > 0) f.renameTo(new File(dir, name + ".broken"));
+        return root != null ? root : read(new File(dir, name + ".bak"));
+    }
+
+    /** A saved file, or null when it is missing, empty or not JSON. */
     private static JSONObject read(File f) {
         if (!f.isFile() || f.length() == 0) return null;
         try (InputStream in = new java.io.FileInputStream(f)) {
@@ -696,6 +719,7 @@ final class Shelf {
         }
     }
 
+    /** What apps say you watch, to shelf.json; the pins are in {@link #savePins}. */
     private static void save() {
         if (dir == null) return;
         try {
@@ -711,20 +735,37 @@ final class Shelf {
                 for (Entry x : e.getValue()) a.put(x.json());
                 pl.put(e.getKey(), a);
             }
-            JSONArray p = new JSONArray();
-            for (Entry x : pins) p.put(x.json());
-            File part = new File(dir, "shelf.json.part"), f = new File(dir, "shelf.json");
-            try (FileOutputStream out = new FileOutputStream(part)) {
-                out.write(new JSONObject().put("watching", w).put("played", pl).put("pins", p).toString().getBytes(StandardCharsets.UTF_8));
-                // On the disk before the rename: /data is ext4 with noauto_da_alloc, so a rename
-                // of unsynced data left an empty shelf.json when the power went, and the pins with it.
-                out.getFD().sync();
-            }
-            // The previous save, already on the disk, stays as shelf.json.bak for load().
-            if (f.length() > 0) f.renameTo(new File(dir, "shelf.json.bak"));
-            part.renameTo(f);
+            write("shelf.json", new JSONObject().put("watching", w).put("played", pl));
         } catch (Exception ignored) {
             // keep going; the next change writes it again
         }
+    }
+
+    /** The pins, to pins.json; only when they change. Whether it was written. */
+    private static boolean savePins() {
+        if (dir == null) return false;
+        try {
+            JSONArray p = new JSONArray();
+            for (Entry x : pins) p.put(x.json());
+            write(PINS, new JSONObject().put("pins", p));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Replaces {@code name} with {@code root}, keeping the previous one as {@code .bak}. The new
+     * file is on the disk before the rename: /data is ext4 with noauto_da_alloc, so a rename of
+     * unsynced data left an empty shelf.json when the power went, and the pins with it.
+     */
+    private static void write(String name, JSONObject root) throws java.io.IOException {
+        File part = new File(dir, name + ".part"), f = new File(dir, name);
+        try (FileOutputStream out = new FileOutputStream(part)) {
+            out.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        if (f.length() > 0 && !f.renameTo(new File(dir, name + ".bak"))) throw new java.io.IOException("keep " + name);
+        if (!part.renameTo(f)) throw new java.io.IOException("write " + name);
     }
 }
