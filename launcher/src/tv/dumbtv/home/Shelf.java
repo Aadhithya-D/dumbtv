@@ -628,20 +628,20 @@ final class Shelf {
 
     // ---- shelf.json ----
 
+    /**
+     * shelf.json, or the copy saved before it ({@code shelf.json.bak}) when it is missing, empty
+     * or unreadable. The TV's USB power is cut with the TV, and a file saved just before can come
+     * back empty: the copy before it keeps the pins.
+     */
     private static void load() {
         File f = new File(dir, "shelf.json");
-        if (!f.isFile()) return;
-        JSONObject root;
-        try (InputStream in = new java.io.FileInputStream(f)) {
-            byte[] b = new byte[(int) f.length()];
-            int off = 0;
-            for (int n; off < b.length && (n = in.read(b, off, b.length - off)) > 0; ) off += n;
-            root = new JSONObject(new String(b, 0, off, StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            // Unreadable: keep it aside rather than let the next save write over the pins in it.
+        JSONObject root = read(f);
+        if (root == null && f.length() > 0) {
+            // Unreadable but not empty: keep it aside, it may hold pins the copy lacks.
             f.renameTo(new File(dir, "shelf.json.broken"));
-            return;
         }
+        if (root == null) root = read(new File(dir, "shelf.json.bak"));
+        if (root == null) return;
         // Each part on its own, and each title on its own: one bad entry costs only itself,
         // never the pins after it.
         lists(root.optJSONObject("watching"), watching);
@@ -663,6 +663,19 @@ final class Shelf {
             } catch (Exception ignored) {
                 // skip this one pin
             }
+        }
+    }
+
+    /** A saved shelf, or null when the file is missing, empty or not JSON. */
+    private static JSONObject read(File f) {
+        if (!f.isFile() || f.length() == 0) return null;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] b = new byte[(int) f.length()];
+            int off = 0;
+            for (int n; off < b.length && (n = in.read(b, off, b.length - off)) > 0; ) off += n;
+            return new JSONObject(new String(b, 0, off, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return null;
         }
     }
 
@@ -700,11 +713,16 @@ final class Shelf {
             }
             JSONArray p = new JSONArray();
             for (Entry x : pins) p.put(x.json());
-            File part = new File(dir, "shelf.json.part");
-            try (OutputStream out = new FileOutputStream(part)) {
+            File part = new File(dir, "shelf.json.part"), f = new File(dir, "shelf.json");
+            try (FileOutputStream out = new FileOutputStream(part)) {
                 out.write(new JSONObject().put("watching", w).put("played", pl).put("pins", p).toString().getBytes(StandardCharsets.UTF_8));
+                // On the disk before the rename: /data is ext4 with noauto_da_alloc, so a rename
+                // of unsynced data left an empty shelf.json when the power went, and the pins with it.
+                out.getFD().sync();
             }
-            part.renameTo(new File(dir, "shelf.json"));
+            // The previous save, already on the disk, stays as shelf.json.bak for load().
+            if (f.length() > 0) f.renameTo(new File(dir, "shelf.json.bak"));
+            part.renameTo(f);
         } catch (Exception ignored) {
             // keep going; the next change writes it again
         }
