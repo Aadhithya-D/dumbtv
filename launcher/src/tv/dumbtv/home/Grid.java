@@ -29,8 +29,23 @@ final class Grid extends ViewGroup {
             android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
     private final android.graphics.RectF trayRect = new android.graphics.RectF();
     private android.graphics.Bitmap glassBmp;
+    /** The glass being faded out from under {@link #glassBmp}, and that fade's start and length. */
+    private android.graphics.Bitmap glassWas;
+    private long glassFadeAt;
+    private int glassFadeMs;
+    private final android.graphics.Paint fadePaint = new android.graphics.Paint(
+            android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
 
     void setGlassBitmap(android.graphics.Bitmap b) {
+        setGlassBitmap(b, 0);
+    }
+
+    /** The new glass comes up over the old one in {@code fadeMs} (0: at once). */
+    void setGlassBitmap(android.graphics.Bitmap b, int fadeMs) {
+        boolean fade = fadeMs > 0 && b != null && glassBmp != null && !glassBmp.isRecycled();
+        glassWas = fade ? glassBmp : null;
+        glassFadeAt = android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+        glassFadeMs = fade ? fadeMs : 0;
         glassBmp = b;
         invalidate();
     }
@@ -85,7 +100,18 @@ final class Grid extends ViewGroup {
             float rt = last.getRight() + padX, b = first.getTop() + first.getWidth() * 9f / 16f + padY;
             if (glassBmp != null && !glassBmp.isRecycled()) {
                 trayRect.set(l, t, rt, b);
-                canvas.drawBitmap(glassBmp, null, trayRect, bmpPaint);
+                float f = glassWas == null ? 1f : Math.min(1f,
+                        (android.view.animation.AnimationUtils.currentAnimationTimeMillis() - glassFadeAt) / (float) glassFadeMs);
+                if (f < 1f && !glassWas.isRecycled()) {
+                    // The old glass whole underneath, the new one over it as it comes up.
+                    canvas.drawBitmap(glassWas, null, trayRect, bmpPaint);
+                    fadePaint.setAlpha(Math.round(f * 255));
+                    canvas.drawBitmap(glassBmp, null, trayRect, fadePaint);
+                    postInvalidateOnAnimation();
+                } else {
+                    glassWas = null;
+                    canvas.drawBitmap(glassBmp, null, trayRect, bmpPaint);
+                }
             } else {
                 canvas.drawRoundRect(l, t, rt, b, r, r, trayPaint);
                 trayGlass.setShader(new android.graphics.LinearGradient(l, t, l, b,

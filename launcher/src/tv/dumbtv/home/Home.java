@@ -69,6 +69,8 @@ public final class Home extends Activity implements Shelf.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService colorIo = Executors.newSingleThreadExecutor();
+    /** The Liquid Glass renders: on {@code io} they waited behind Top Shelf pictures and icons. */
+    private final ExecutorService glassIo = Executors.newSingleThreadExecutor();
     /** Reachability checks and the speed test: they block for seconds, so they stay off {@code io}. */
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private final List<TextView> chips = new ArrayList<>();
@@ -96,8 +98,20 @@ public final class Home extends Activity implements Shelf.Listener {
     private View shade;
     private View tint;
     private final Runnable wallRotate = this::rotateWallpaperTick;
-    /** Aurora's colour settles over a few frames; the glass is rebuilt once, after it does. */
-    private final Runnable glassLater = this::refreshLiquidGlass;
+    /** Aurora at the colour it is moving to, drawn small for the glass while the real one fades. */
+    private final Aurora glassAurora = new Aurora();
+    /**
+     * Glass over Aurora already rendered, by colour and place: an app always gives Aurora the same
+     * colour, so going back to one needs no rendering. Up to 12 dock + capsule pairs (about 4 MB).
+     */
+    private final Map<String, Bitmap[]> glassCache = new java.util.LinkedHashMap<String, Bitmap[]>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Bitmap[]> eldest) {
+            return size() > 12;
+        }
+    };
+    /** How long Aurora takes to change colour; the glass fades to its new picture in the same time. */
+    private static final int COLOR_MS = 250;
     /** Spotlight: the focused app's colour as a glow in the top right, fading to near black. */
     private GradientDrawable glow;
     private LinearLayout spot;
@@ -1626,12 +1640,16 @@ public final class Home extends Activity implements Shelf.Listener {
         if (color == targetColor) return;
         targetColor = color;
         stopColorAnimation();
-        if (Settings.Global.getFloat(getContentResolver(), "animator_duration_scale", 1f) == 0f) {
+        boolean animate = Settings.Global.getFloat(getContentResolver(), "animator_duration_scale", 1f) != 0f;
+        // The glass over Aurora is rendered at once from the colour Aurora is moving to, and fades
+        // in alongside it, instead of after the fade had ended (it lagged by about half a second).
+        if ("aurora".equals(backgroundMode)) refreshLiquidGlass(animate ? COLOR_MS : 0);
+        if (!animate) {
             setAdaptiveColor(color);
             return;
         }
         colorAnimation = ValueAnimator.ofArgb(displayedColor, color);
-        colorAnimation.setDuration(250);
+        colorAnimation.setDuration(COLOR_MS);
         colorAnimation.addUpdateListener(a -> setAdaptiveColor((Integer) a.getAnimatedValue()));
         colorAnimation.start();
     }
@@ -1641,8 +1659,6 @@ public final class Home extends Activity implements Shelf.Listener {
         if ("adaptive-tint".equals(backgroundMode)) tint.setBackgroundColor(color);
         else if ("aurora".equals(backgroundMode)) {
             aurora.setColor(color);
-            ui.removeCallbacks(glassLater);
-            ui.postDelayed(glassLater, 280);
         }
         else if ("spotlight".equals(backgroundMode)) {
             glow.setColors(new int[] {shade(color, 0.55f), shade(color, 0.2f), SPOT_BASE});
@@ -1896,9 +1912,20 @@ public final class Home extends Activity implements Shelf.Listener {
 
     /** Rebuilds the real optical Liquid Glass bitmaps for the dock and top-right capsule. */
     private void refreshLiquidGlass() {
+        refreshLiquidGlass(0);
+    }
+
+    /**
+     * As {@link #refreshLiquidGlass()}; with {@code fadeMs} the new glass fades in over the old
+     * within that time from now (the rest of it once rendering took its share), else it replaces it.
+     */
+    private void refreshLiquidGlass(int fadeMs) {
         final int gen = ++glassGeneration;
+        final long started = android.os.SystemClock.uptimeMillis();
+        final boolean overAurora = (wallBitmap == null || wallBitmap.isRecycled()) && "aurora".equals(backgroundMode);
+        final int auroraColor = targetColor != 0 ? targetColor : displayedColor;
         Bitmap glassSource = wallBitmap != null && !wallBitmap.isRecycled() ? wallBitmap
-                : "aurora".equals(backgroundMode) ? auroraBitmap() : null;
+                : overAurora ? auroraBitmap(auroraColor) : null;
         if (glassSource == null) {
             if (apps != null) apps.grid.setGlassBitmap(null);
             if (capsule != null && iconChips()) {
@@ -1922,30 +1949,62 @@ public final class Home extends Activity implements Shelf.Listener {
             }
             final float dockR = dp(28);
             final float capR = capRect != null ? capRect.height() * 0.5f : dp(20);
-            io.execute(() -> {
-                Bitmap dockBmp = dockRect != null ? LiquidGlass.render(src, sw, sh, dockRect, dockR) : null;
-                Bitmap capBmp = capRect != null ? LiquidGlass.render(src, sw, sh, capRect, capR) : null;
+            final String key = overAurora ? auroraColor + "|" + dockRect + "|" + capRect + "|" + sw + "x" + sh : null;
+            final Bitmap[] cached = key != null ? glassCache.get(key) : null;
+            Runnable render = () -> {
+                Bitmap dockBmp = cached != null ? cached[0] : dockRect != null ? LiquidGlass.render(src, sw, sh, dockRect, dockR) : null;
+                Bitmap capBmp = cached != null ? cached[1] : capRect != null ? LiquidGlass.render(src, sw, sh, capRect, capR) : null;
                 ui.post(() -> {
+                    if (key != null && cached == null) glassCache.put(key, new Bitmap[] {dockBmp, capBmp});
                     if (gen != glassGeneration) return;
-                    if (apps != null) apps.grid.setGlassBitmap(dockBmp);
+                    // Whatever of the fade is left once rendering is done, but never a jump.
+                    int fade = fadeMs <= 0 ? 0
+                            : (int) Math.max(120, fadeMs - (android.os.SystemClock.uptimeMillis() - started));
+                    if (apps != null) apps.grid.setGlassBitmap(dockBmp, fade);
                     if (capsule != null && iconChips() && capBmp != null) {
-                        capsule.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(), capBmp));
+                        android.graphics.drawable.Drawable now = new android.graphics.drawable.BitmapDrawable(getResources(), capBmp);
+                        android.graphics.drawable.Drawable was = capsule.getBackground();
+                        if (fade > 0 && was != null) {
+                            // The old glass stays whole underneath while the new one comes up over it.
+                            if (was instanceof android.graphics.drawable.TransitionDrawable) {
+                                android.graphics.drawable.TransitionDrawable t = (android.graphics.drawable.TransitionDrawable) was;
+                                was = t.getDrawable(1);
+                            }
+                            android.graphics.drawable.TransitionDrawable t = new android.graphics.drawable.TransitionDrawable(
+                                    new android.graphics.drawable.Drawable[] {was, now});
+                            capsule.setBackground(t);
+                            t.startTransition(fade);
+                            // Then the new glass alone: the old one under it showed at its soft edge.
+                            final android.graphics.drawable.Drawable end = now;
+                            capsule.postDelayed(() -> {
+                                if (capsule.getBackground() == t) capsule.setBackground(end);
+                            }, fade + 32);
+                        } else {
+                            capsule.setBackground(now);
+                        }
                     }
                 });
-            });
+            };
+            if (cached != null) render.run();
+            else glassIo.execute(render);
         });
     }
 
-    /** Aurora drawn small, for the glass to sample as it would a photo. */
-    private Bitmap auroraBitmap() {
+    /**
+     * Aurora at {@code color} drawn small, for the glass to sample as it would a photo: the colour
+     * Aurora ends on, so the glass can be made while Aurora is still fading to it.
+     */
+    private Bitmap auroraBitmap(int color) {
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
         if (aurora.getBounds().isEmpty()) aurora.setBounds(0, 0, sw, sh);
+        glassAurora.setBounds(aurora.getBounds());
+        glassAurora.setColor(color);
         Bitmap b = Bitmap.createBitmap(Math.max(1, sw / 4), Math.max(1, sh / 4), Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
-        c.scale(b.getWidth() / (float) aurora.getBounds().width(), b.getHeight() / (float) aurora.getBounds().height());
-        c.translate(-aurora.getBounds().left, -aurora.getBounds().top);
-        aurora.draw(c);
+        c.scale(b.getWidth() / (float) glassAurora.getBounds().width(), b.getHeight() / (float) glassAurora.getBounds().height());
+        c.translate(-glassAurora.getBounds().left, -glassAurora.getBounds().top);
+        glassAurora.draw(c);
         return b;
     }
 
